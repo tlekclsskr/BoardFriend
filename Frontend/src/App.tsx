@@ -1,0 +1,246 @@
+import { useState, useEffect } from 'react';
+import { useAvalon } from './hooks/useAvalon';
+
+function App() {
+  const [name, setName] = useState('');
+  const [room, setRoom] = useState('');
+  const [isJoined, setIsJoined] = useState(false);
+  const [selectedTeam, setSelectedTeam] = useState<string[]>([]);
+
+  const { gameState, myRole, connect, start, ws } = useAvalon('ws://localhost:8000/ws');
+
+  // ล้างรายชื่อทีมที่เลือกเมื่อเปลี่ยน Phase หรือเปลี่ยนรอบ
+  useEffect(() => {
+    setSelectedTeam([]);
+  }, [gameState?.phase, gameState?.current_round]);
+
+  const sendVote = (isApprove: boolean) => {
+    if (ws.current?.readyState === WebSocket.OPEN) {
+      ws.current.send(JSON.stringify({
+        action: "vote",
+        room: gameState?.room_id || room,
+        vote: isApprove
+      }));
+    }
+  };
+
+  const sendMissionVote = (isSuccess: boolean) => {
+    if (ws.current?.readyState === WebSocket.OPEN) {
+      ws.current.send(JSON.stringify({
+        action: "mission_vote",
+        room: gameState?.room_id || room,
+        vote: isSuccess
+      }));
+    } else {
+      console.error("❌ Cannot send mission vote: WebSocket is disconnected");
+    }
+  };
+
+  const handleSelectPlayer = (playerId: string, isChecked: boolean) => {
+    const required = gameState?.required_players ?? 0;
+    if (isChecked) {
+      if (selectedTeam.length < required) {
+        setSelectedTeam(prev => [...prev, playerId]);
+      }
+    } else {
+      setSelectedTeam(prev => prev.filter(id => id !== playerId));
+    }
+  };
+
+  const proposeTeam = (team: string[]) => {
+    if (ws.current?.readyState === WebSocket.OPEN) {
+      ws.current.send(JSON.stringify({
+        action: "propose_team",
+        room: gameState?.room_id || room,
+        player_ids: team
+      }));
+    }
+  };
+
+  if (!isJoined) {
+    return (
+      <div className="flex flex-col items-center justify-center h-screen gap-6 bg-slate-950 text-white">
+        <h1 className="text-5xl font-black text-transparent bg-clip-text bg-linear-to-r from-blue-400 to-indigo-600 italic tracking-tighter">
+          AVALON
+        </h1>
+        <div className="bg-slate-900 p-8 rounded-2xl border border-slate-800 shadow-2xl w-80">
+          <input className="w-full bg-slate-800 p-3 rounded-lg border border-slate-700 mb-4 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Your Name" onChange={e => setName(e.target.value)} />
+          <input className="w-full bg-slate-800 p-3 rounded-lg border border-slate-700 mb-6 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Room ID" onChange={e => setRoom(e.target.value)} />
+          <button className="w-full bg-blue-600 hover:bg-blue-500 py-3 rounded-lg font-bold transition-transform active:scale-95 shadow-lg shadow-blue-900/20" 
+            onClick={() => { connect(room, name); setIsJoined(true); }}>
+            Join Game
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 max-w-lg mx-auto min-h-screen text-slate-200 font-sans">
+      {/* Header & Scoreboard */}
+      <div className="mb-6 space-y-4">
+        <div className="flex justify-between items-center bg-slate-900/50 p-4 rounded-2xl border border-slate-800">
+          <div className="text-center">
+            <p className="text-[10px] text-blue-400 font-black uppercase tracking-widest">Good</p>
+            <p className="text-2xl font-black">{gameState?.good_score ?? 0}</p>
+          </div>
+          <div className="flex gap-2">
+            {[1, 2, 3, 4, 5].map((m) => (
+              <div key={m} className={`w-8 h-8 rounded-full border-2 flex items-center justify-center text-xs font-bold transition-all
+                ${m <= (gameState?.current_round ?? 0) ? 'scale-110 shadow-lg' : 'opacity-40'}
+                ${m < (gameState?.current_round ?? 0) ? 'bg-slate-800 border-slate-600' : 'border-dashed border-slate-700'}`}>
+                {m}
+              </div>
+            ))}
+          </div>
+          <div className="text-center">
+            <p className="text-[10px] text-rose-500 font-black uppercase tracking-widest">Evil</p>
+            <p className="text-2xl font-black">{gameState?.evil_score ?? 0}</p>
+          </div>
+        </div>
+
+        <div className="flex justify-between items-center px-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-slate-500 font-bold uppercase">Vote Track:</span>
+            <div className="flex gap-1">
+              {[...Array(5)].map((_, i) => (
+                <div key={i} className={`h-2 w-4 rounded-full transition-all ${i < (gameState?.vote_track || 0) ? 'bg-rose-500 animate-pulse' : 'bg-slate-800'}`} />
+              ))}
+            </div>
+          </div>
+          <span className="text-[10px] font-mono bg-yellow-500/10 px-2 py-1 rounded text-yellow-500 border border-yellow-500/20 uppercase font-bold">
+            Phase: {gameState?.phase || '...'}
+          </span>
+        </div>
+      </div>
+
+      {/* 1. LOBBY PHASE */}
+      {gameState?.phase === "LOBBY" && (
+        <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-xl">
+          <h3 className="mb-4 font-bold text-slate-400 flex justify-between uppercase text-[10px] tracking-widest">
+            <span>Waiting for Players</span>
+            <span>{gameState.player_order.length} / 10</span>
+          </h3>
+          <div className="space-y-2">
+            {gameState.player_order.map(id => (
+              <div key={id} className="p-3 bg-slate-800/50 rounded-xl border border-slate-800 flex justify-between items-center">
+                <span className="font-bold">{gameState.players[id]?.name}</span>
+                {id === name && <span className="text-[8px] bg-blue-500 px-2 py-0.5 rounded-full font-black">YOU</span>}
+              </div>
+            ))}
+          </div>
+          <button className="mt-8 w-full bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-600 py-4 rounded-2xl font-black text-xl shadow-lg shadow-rose-900/20 transition-all" 
+            disabled={gameState.player_order.length < 5} onClick={() => {
+            console.log("DEBUG: Start button clicked for room:", gameState?.room_id || room);  
+            start(gameState?.room_id || room);
+            }}>
+            START ADVENTURE
+          </button>
+        </div>
+      )}
+
+      {/* 2. PROPOSING PHASE */}
+      {gameState?.phase === "PROPOSING" && (
+        <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-xl">
+          <h3 className="text-center text-slate-500 text-[10px] tracking-[0.4em] uppercase mb-4 font-black">Proposing Team</h3>
+          <p className="text-center text-yellow-400 mb-6 font-bold text-sm bg-yellow-400/5 py-3 rounded-xl border border-yellow-400/10">
+            Leader must select <span className="text-xl px-1 underline">{gameState.required_players}</span> heroes
+          </p>
+          <div className="space-y-2">
+            {gameState.player_order.map(id => {
+              const p = gameState.players[id];
+              const isMeLeader = gameState.players[name]?.is_leader;
+              return (
+                <div key={id} className={`p-4 rounded-xl border flex justify-between items-center transition-all ${p.is_leader ? 'border-yellow-500 bg-yellow-500/10' : 'border-slate-800 bg-slate-950/30'}`}>
+                  <div className="flex items-center gap-4">
+                    {isMeLeader && (
+                      <input type="checkbox" className="w-6 h-6 accent-blue-500 cursor-pointer" 
+                        onChange={(e) => handleSelectPlayer(id, e.target.checked)}
+                        checked={selectedTeam.includes(id)}
+                        disabled={!selectedTeam.includes(id) && selectedTeam.length >= (gameState?.required_players ?? 0)} />
+                    )}
+                    <span className={`font-bold text-lg ${selectedTeam.includes(id) ? 'text-blue-400' : ''}`}>{p.name}</span>
+                  </div>
+                  {p.is_leader && <span className="bg-yellow-500 text-black text-[10px] px-2 py-0.5 rounded-full font-black">LEADER</span>}
+                </div>
+              );
+            })}
+          </div>
+          {gameState.players[name]?.is_leader && (
+            <button className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 py-4 rounded-2xl font-black text-lg mt-8 transition-all"
+              disabled={selectedTeam.length !== gameState.required_players} onClick={() => proposeTeam(selectedTeam)}>
+              FINALIZE TEAM
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 3. VOTING PHASE */}
+      {gameState?.phase === "VOTING" && (
+        <div className="bg-slate-900 p-8 rounded-3xl border-2 border-yellow-500/20 shadow-2xl animate-in slide-in-from-bottom-2">
+          <h3 className="text-center text-slate-500 text-[10px] tracking-widest uppercase mb-4">Approve this Expedition?</h3>
+          <div className="flex flex-wrap justify-center gap-2 mb-8">
+            {gameState.current_team.map(id => (
+              <span key={id} className="bg-blue-500/10 text-blue-400 border border-blue-500/20 px-4 py-2 rounded-xl font-black text-sm uppercase">
+                {gameState.players[id]?.name}
+              </span>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 mb-8">
+            <button className="bg-emerald-600 hover:bg-emerald-500 py-5 rounded-2xl font-black text-xl shadow-lg shadow-emerald-900/20" onClick={() => sendVote(true)}>APPROVE</button>
+            <button className="bg-rose-600 hover:bg-rose-500 py-5 rounded-2xl font-black text-xl shadow-lg shadow-rose-900/20" onClick={() => sendVote(false)}>REJECT</button>
+          </div>
+
+          <div className="border-t border-slate-800 pt-6">
+            <div className="flex justify-center gap-3">
+              {gameState.player_order.map(id => (
+                <div key={id} className={`w-3 h-3 rounded-full transition-all ${gameState.votes && gameState.votes[id] !== undefined ? 'bg-blue-500' : 'bg-slate-800'}`} />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. MISSION PHASE */}
+      {gameState?.phase === "MISSION" && (
+        <div className="bg-slate-900 p-8 rounded-3xl border-2 border-blue-500/30 shadow-2xl">
+          <h3 className="text-center text-blue-400 text-[10px] tracking-[0.4em] uppercase mb-6 font-black">Mission Execution</h3>
+          {gameState.current_team.includes(name) ? (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 gap-4 text-white">
+                <button className="bg-emerald-600 hover:bg-emerald-500 py-8 rounded-3xl font-black text-3xl shadow-xl shadow-emerald-900/30"
+                  onClick={() => sendMissionVote(true)}>SUCCESS</button>
+                <button 
+                  className={`py-8 rounded-3xl font-black text-3xl shadow-xl transition-all ${myRole?.alignment === 'Good' ? 'bg-slate-800 text-slate-600 opacity-50 cursor-not-allowed' : 'bg-rose-600 hover:bg-rose-500 shadow-rose-900/30'}`}
+                  disabled={myRole?.alignment === 'Good'}
+                  onClick={() => sendMissionVote(false)}>FAIL</button>
+              </div>
+            </div>
+          ) : (
+            <div className="text-center py-10 space-y-4">
+              <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+              <p className="text-slate-400 font-medium animate-pulse">Quest in progress...</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ROLE CARD */}
+      {myRole && (
+        <div className="mt-8 p-6 bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden relative">
+          <div className={`absolute top-0 left-0 w-1 h-full ${myRole.alignment === 'Good' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+          <p className="text-[10px] tracking-[0.5em] text-slate-500 uppercase mb-2 font-black">Secret Identity</p>
+          <div className="flex justify-between items-end">
+            <h1 className="text-4xl font-black text-white italic tracking-tighter">{myRole.role}</h1>
+            <span className={`text-[10px] px-3 py-1 rounded-full font-black uppercase tracking-widest ${myRole.alignment === "Good" ? "bg-emerald-500/10 text-emerald-500" : "bg-rose-500/10 text-rose-500"}`}>
+              {myRole.alignment}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
