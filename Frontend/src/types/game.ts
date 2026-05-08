@@ -2,6 +2,7 @@ export interface Player {
     id: string;
     name: string;
     is_leader: boolean;
+    is_connected: boolean;
 }
 
 export interface GameState {
