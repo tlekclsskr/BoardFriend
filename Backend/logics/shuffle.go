@@ -27,8 +27,6 @@ func GetRolesByPlayerCount(count int) []models.Role {
 
 // Assign Role
 func AssignRoles(game *models.GameState) {
-	game.Lock()
-	defer game.Unlock()
 	playerIDs := game.PlayerOrder
 	numPlayers := len(playerIDs)
 
