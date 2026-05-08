@@ -6,12 +6,13 @@ function App() {
   const [room, setRoom] = useState('');
   const [isJoined, setIsJoined] = useState(false);
   const [selectedTeam, setSelectedTeam] = useState<string[]>([]);
+  const [missionVoted, setMissionVoted] = useState<boolean | null>(null);
 
   const { gameState, myRole, connect, start, ws } = useAvalon('ws://localhost:8000/ws');
 
-  // ล้างรายชื่อทีมที่เลือกเมื่อเปลี่ยน Phase หรือเปลี่ยนรอบ
   useEffect(() => {
     setSelectedTeam([]);
+    setMissionVoted(null);
   }, [gameState?.phase, gameState?.current_round]);
 
   const sendVote = (isApprove: boolean) => {
@@ -31,6 +32,7 @@ function App() {
         room: gameState?.room_id || room,
         vote: isSuccess
       }));
+      setMissionVoted(isSuccess);
     } else {
       console.error("❌ Cannot send mission vote: WebSocket is disconnected");
     }
@@ -66,7 +68,7 @@ function App() {
         <div className="bg-slate-900 p-8 rounded-2xl border border-slate-800 shadow-2xl w-80">
           <input className="w-full bg-slate-800 p-3 rounded-lg border border-slate-700 mb-4 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Your Name" onChange={e => setName(e.target.value)} />
           <input className="w-full bg-slate-800 p-3 rounded-lg border border-slate-700 mb-6 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Room ID" onChange={e => setRoom(e.target.value)} />
-          <button className="w-full bg-blue-600 hover:bg-blue-500 py-3 rounded-lg font-bold transition-transform active:scale-95 shadow-lg shadow-blue-900/20" 
+          <button className="w-full bg-blue-600 hover:bg-blue-500 py-3 rounded-lg font-bold transition-transform active:scale-95 shadow-lg shadow-blue-900/20"
             onClick={() => { connect(room, name); setIsJoined(true); }}>
             Join Game
           </button>
@@ -129,10 +131,10 @@ function App() {
               </div>
             ))}
           </div>
-          <button className="mt-8 w-full bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-600 py-4 rounded-2xl font-black text-xl shadow-lg shadow-rose-900/20 transition-all" 
+          <button className="mt-8 w-full bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-600 py-4 rounded-2xl font-black text-xl shadow-lg shadow-rose-900/20 transition-all"
             disabled={gameState.player_order.length < 5} onClick={() => {
-            console.log("DEBUG: Start button clicked for room:", gameState?.room_id || room);  
-            start(gameState?.room_id || room);
+              console.log("DEBUG: Start button clicked for room:", gameState?.room_id || room);
+              start(gameState?.room_id || room);
             }}>
             START ADVENTURE
           </button>
@@ -154,7 +156,7 @@ function App() {
                 <div key={id} className={`p-4 rounded-xl border flex justify-between items-center transition-all ${p.is_leader ? 'border-yellow-500 bg-yellow-500/10' : 'border-slate-800 bg-slate-950/30'}`}>
                   <div className="flex items-center gap-4">
                     {isMeLeader && (
-                      <input type="checkbox" className="w-6 h-6 accent-blue-500 cursor-pointer" 
+                      <input type="checkbox" className="w-6 h-6 accent-blue-500 cursor-pointer"
                         onChange={(e) => handleSelectPlayer(id, e.target.checked)}
                         checked={selectedTeam.includes(id)}
                         disabled={!selectedTeam.includes(id) && selectedTeam.length >= (gameState?.required_players ?? 0)} />
@@ -207,16 +209,32 @@ function App() {
         <div className="bg-slate-900 p-8 rounded-3xl border-2 border-blue-500/30 shadow-2xl">
           <h3 className="text-center text-blue-400 text-[10px] tracking-[0.4em] uppercase mb-6 font-black">Mission Execution</h3>
           {gameState.current_team.includes(name) ? (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 gap-4 text-white">
-                <button className="bg-emerald-600 hover:bg-emerald-500 py-8 rounded-3xl font-black text-3xl shadow-xl shadow-emerald-900/30"
-                  onClick={() => sendMissionVote(true)}>SUCCESS</button>
-                <button 
-                  className={`py-8 rounded-3xl font-black text-3xl shadow-xl transition-all ${myRole?.alignment === 'Good' ? 'bg-slate-800 text-slate-600 opacity-50 cursor-not-allowed' : 'bg-rose-600 hover:bg-rose-500 shadow-rose-900/30'}`}
-                  disabled={myRole?.alignment === 'Good'}
-                  onClick={() => sendMissionVote(false)}>FAIL</button>
+            missionVoted !== null ? (
+              // หลังโหวตแล้ว
+              <div className="text-center py-8 space-y-4">
+                <div className={`text-5xl font-black ${missionVoted ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {missionVoted ? '⚔️ SUCCESS' : '💀 FAIL'}
+                </div>
+                <p className="text-slate-400 font-medium">
+                  คุณโหวต <span className={`font-black ${missionVoted ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {missionVoted ? 'SUCCESS' : 'FAIL'}
+                  </span>
+                </p>
+                <p className="text-slate-600 text-sm animate-pulse">รอผู้เล่นคนอื่นโหวต...</p>
               </div>
-            </div>
+            ) : (
+              // ยังไม่โหวต
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 gap-4 text-white">
+                  <button className="bg-emerald-600 hover:bg-emerald-500 py-8 rounded-3xl font-black text-3xl shadow-xl shadow-emerald-900/30"
+                    onClick={() => sendMissionVote(true)}>SUCCESS</button>
+                  <button
+                    className={`py-8 rounded-3xl font-black text-3xl shadow-xl transition-all ${myRole?.alignment === 'Good' ? 'bg-slate-800 text-slate-600 opacity-50 cursor-not-allowed' : 'bg-rose-600 hover:bg-rose-500 shadow-rose-900/30'}`}
+                    disabled={myRole?.alignment === 'Good'}
+                    onClick={() => sendMissionVote(false)}>FAIL</button>
+                </div>
+              </div>
+            )
           ) : (
             <div className="text-center py-10 space-y-4">
               <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto"></div>

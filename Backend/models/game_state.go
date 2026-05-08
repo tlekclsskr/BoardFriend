@@ -58,9 +58,6 @@ func (g *GameState) AddPlayer(p *Player) {
 
 // Start
 func (g *GameState) Start() {
-	g.Lock()
-	defer g.Unlock()
-
 	// 1. change the lobby status to Proposing (Leader select team phase)
 	g.Phase = Proposing
 
