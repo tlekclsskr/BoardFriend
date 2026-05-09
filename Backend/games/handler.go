@@ -48,6 +48,21 @@ func getKnownPlayers(game *models.GameState, me *models.Player) []KnownPlayer {
 	return known
 }
 
+// buildRevealedRoles สร้าง list roles ทุกคนสำหรับ END screen
+func buildRevealedRoles(game *models.GameState) []map[string]interface{} {
+	var revealed []map[string]interface{}
+	for _, id := range game.PlayerOrder {
+		p := game.Players[id]
+		revealed = append(revealed, map[string]interface{}{
+			"id":        p.ID,
+			"name":      p.Name,
+			"role":      p.Role.Name,
+			"alignment": p.Role.Alignment,
+		})
+	}
+	return revealed
+}
+
 func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -113,16 +128,28 @@ func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 		switch action {
 		case "join":
 			playerName, _ := msg["name"].(string)
-			currentPlayerID = playerName
-			currentRoomID = roomID
 
 			game.Lock()
 			existing, exists := game.Players[playerName]
 
-			if exists {
+			if exists && existing.IsConnected {
+				// ชื่อซ้ำ และคนนั้น online อยู่ → reject
+				game.Unlock()
+				conn.WriteJSON(map[string]interface{}{
+					"action":  "error",
+					"message": "Name already taken in this room",
+				})
+				conn.Close()
+				return
+			}
+
+			if exists && !existing.IsConnected {
+				// RECONNECT
 				log.Printf("🔄 Player %s reconnected to room %s", playerName, roomID)
 				existing.Conn = conn
 				existing.IsConnected = true
+				currentPlayerID = playerName
+				currentRoomID = roomID
 				phase := game.Phase
 				role := existing.Role
 				isLeader := existing.IsLeader
@@ -140,6 +167,17 @@ func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 					})
 				}
 			} else {
+				// NEW PLAYER — ห้าม join ถ้าเกมเริ่มแล้ว
+				if game.Phase != models.Lobby {
+					game.Unlock()
+					conn.WriteJSON(map[string]interface{}{
+						"action":  "error",
+						"message": "Game already started",
+					})
+					conn.Close()
+					return
+				}
+
 				log.Printf("👤 Player %s joined room %s", playerName, roomID)
 				p := &models.Player{
 					ID:          playerName,
@@ -147,6 +185,8 @@ func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 					Conn:        conn,
 					IsConnected: true,
 				}
+				currentPlayerID = playerName
+				currentRoomID = roomID
 				game.Unlock()
 				game.AddPlayer(p)
 			}
@@ -157,6 +197,39 @@ func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 			})
 
 		case "start":
+			// เฉพาะคนแรกในห้องเท่านั้นที่ start ได้
+			game.RLock()
+			firstPlayer := ""
+			if len(game.PlayerOrder) > 0 {
+				firstPlayer = game.PlayerOrder[0]
+			}
+			phase := game.Phase
+			game.RUnlock()
+
+			if currentPlayerID != firstPlayer {
+				conn.WriteJSON(map[string]interface{}{
+					"action":  "error",
+					"message": "Only the room host can start the game",
+				})
+				continue
+			}
+
+			if phase != models.Lobby {
+				conn.WriteJSON(map[string]interface{}{
+					"action":  "error",
+					"message": "Game already started",
+				})
+				continue
+			}
+
+			if len(game.Players) < 5 {
+				conn.WriteJSON(map[string]interface{}{
+					"action":  "error",
+					"message": "Need at least 5 players",
+				})
+				continue
+			}
+
 			log.Printf("🎮 Starting game in room %s", roomID)
 
 			game.Lock()
@@ -271,23 +344,29 @@ func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 			targetID, _ := msg["target_id"].(string)
 
 			game.Lock()
-			if currentPlayerID == game.AssassinID {
-				if target, ok := game.Players[targetID]; ok {
-					if target.Role.Name == "Merlin" {
-						game.WinnerSide = "Evil"
-						log.Printf("💀 Assassin killed Merlin! Evil wins!")
-					} else {
-						game.WinnerSide = "Good"
-						log.Printf("🎉 Assassin missed! Good wins!")
-					}
-					game.Phase = models.End
-				}
+			if currentPlayerID != game.AssassinID {
+				game.Unlock()
+				continue
 			}
+
+			if target, ok := game.Players[targetID]; ok {
+				if target.Role.Name == "Merlin" {
+					game.WinnerSide = "Evil"
+					log.Printf("💀 Assassin killed Merlin! Evil wins!")
+				} else {
+					game.WinnerSide = "Good"
+					log.Printf("🎉 Assassin missed! Good wins!")
+				}
+				game.Phase = models.End
+			}
+
+			revealed := buildRevealedRoles(game)
 			game.Unlock()
 
 			hub.Broadcast(roomID, map[string]interface{}{
-				"action": "update_state",
-				"data":   game,
+				"action":         "update_state",
+				"data":           game,
+				"revealed_roles": revealed,
 			})
 		}
 	}
@@ -381,14 +460,12 @@ func checkMissionVoteComplete(game *models.GameState) {
 	game.Votes = make(map[string]bool)
 	game.VoteTrack = 0
 
-	// เช็ค win condition แล้วค่อยเปลี่ยน phase
 	if game.EvilScore >= 3 {
 		game.WinnerSide = "Evil"
 		game.Phase = models.End
 	} else if game.GoodScore >= 3 {
 		game.Phase = models.Assassination
 	} else {
-		// หยุดที่ MISSION_RESULT รอ next_round
 		game.Phase = models.MissionResult
 	}
 }

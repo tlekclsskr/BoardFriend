@@ -34,6 +34,13 @@ export interface KnownPlayer {
     shown_role: string;
 }
 
+export interface RevealedPlayer {
+    id: string;
+    name: string;
+    role: string;
+    alignment: string;
+}
+
 export interface MyRole {
     role: string;
     role_desc: string;

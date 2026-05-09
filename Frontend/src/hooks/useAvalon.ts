@@ -1,10 +1,12 @@
 import { useState, useRef, useCallback } from 'react';
-import type { GameState, MyRole } from '../types/game';
+import type { GameState, MyRole, RevealedPlayer } from '../types/game';
 
 export const useAvalon = (url: string) => {
     const [gameState, setGameState] = useState<GameState | null>(null);
     const [myRole, setMyRole] = useState<MyRole | null>(null);
     const [isConnected, setIsConnected] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [revealedRoles, setRevealedRoles] = useState<RevealedPlayer[]>([]);
     const ws = useRef<WebSocket | null>(null);
     const reconnectTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
     const currentRoom = useRef('');
@@ -29,8 +31,8 @@ export const useAvalon = (url: string) => {
         ws.current.onopen = () => {
             console.log("✅ WebSocket Connected!");
             setIsConnected(true);
-            const joinMsg = JSON.stringify({ action: "join", room, name });
-            ws.current?.send(joinMsg);
+            setError(null);
+            ws.current?.send(JSON.stringify({ action: "join", room, name }));
         };
 
         ws.current.onmessage = (e) => {
@@ -39,6 +41,10 @@ export const useAvalon = (url: string) => {
 
             if (msg.action === "update_state") {
                 setGameState(msg.data);
+                // ถ้า broadcast มี revealed_roles มาด้วย
+                if (msg.revealed_roles) {
+                    setRevealedRoles(msg.revealed_roles);
+                }
             }
             if (msg.action === "game_started") {
                 setMyRole({
@@ -47,6 +53,9 @@ export const useAvalon = (url: string) => {
                     alignment: msg.side,
                     known_players: msg.known_players ?? [],
                 });
+            }
+            if (msg.action === "error") {
+                setError(msg.message);
             }
         };
 
@@ -71,5 +80,5 @@ export const useAvalon = (url: string) => {
         }
     };
 
-    return { gameState, myRole, isConnected, connect, start, ws };
+    return { gameState, myRole, isConnected, error, revealedRoles, connect, start, ws };
 };
