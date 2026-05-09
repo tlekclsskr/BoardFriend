@@ -19,7 +19,6 @@ type KnownPlayer struct {
 	ShownRole string `json:"shown_role"`
 }
 
-// getKnownPlayers returns players that a given role can identify
 func getKnownPlayers(game *models.GameState, me *models.Player) []KnownPlayer {
 	var known []KnownPlayer
 
@@ -30,25 +29,19 @@ func getKnownPlayers(game *models.GameState, me *models.Player) []KnownPlayer {
 
 		switch me.Role.Name {
 		case "Merlin":
-			// Merlin เห็น Evil ทุกคน ยกเว้น Mordred
 			if p.Role.Alignment == models.Evil && p.Role.Name != "Mordred" {
 				known = append(known, KnownPlayer{p.ID, p.Name, "Evil"})
 			}
-
 		case "Percival":
-			// Percival เห็น Merlin กับ Morgana แต่ไม่รู้ว่าใครคือใคร
 			if p.Role.Name == "Merlin" || p.Role.Name == "Morgana" {
 				known = append(known, KnownPlayer{p.ID, p.Name, "Merlin?"})
 			}
-
 		case "Assassin", "Morgana", "Mordred", "Minion":
-			// Evil เห็นกันเอง ยกเว้น Oberon
 			if p.Role.Alignment == models.Evil && p.Role.Name != "Oberon" {
 				known = append(known, KnownPlayer{p.ID, p.Name, p.Role.Name})
 			}
-
 		case "Oberon":
-			// Oberon ไม่เห็นใครเลย
+			// ไม่เห็นใคร
 		}
 	}
 
@@ -127,7 +120,6 @@ func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 			existing, exists := game.Players[playerName]
 
 			if exists {
-				// RECONNECT
 				log.Printf("🔄 Player %s reconnected to room %s", playerName, roomID)
 				existing.Conn = conn
 				existing.IsConnected = true
@@ -148,7 +140,6 @@ func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 					})
 				}
 			} else {
-				// NEW PLAYER
 				log.Printf("👤 Player %s joined room %s", playerName, roomID)
 				p := &models.Player{
 					ID:          playerName,
@@ -174,7 +165,6 @@ func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 			game.RequiredPlayers = game.GetRequiredPlayers()
 			game.Unlock()
 
-			// ส่ง role + known players ให้แต่ละคน
 			game.RLock()
 			for _, player := range game.Players {
 				knownPlayers := getKnownPlayers(game, player)
@@ -254,6 +244,21 @@ func HandleWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 				game.MissionVotes[currentPlayerID] = vote
 				autoMissionVoteDisconnected(game)
 				checkMissionVoteComplete(game)
+			}
+			game.Unlock()
+
+			hub.Broadcast(roomID, map[string]interface{}{
+				"action": "update_state",
+				"data":   game,
+			})
+
+		case "next_round":
+			game.Lock()
+			if game.Phase == models.MissionResult {
+				game.CurrentRound++
+				game.Phase = models.Proposing
+				game.NextLeader()
+				game.RequiredPlayers = game.GetRequiredPlayers()
 			}
 			game.Unlock()
 
@@ -354,12 +359,10 @@ func checkMissionVoteComplete(game *models.GameState) {
 	}
 
 	missionFailed := failCount > 0
-	// Round 4 กับ 7+ players ต้องมี 2 fail
 	if len(game.Players) >= 7 && game.CurrentRound == 4 {
 		missionFailed = failCount >= 2
 	}
 
-	// บันทึก mission result
 	result := models.MissionResultData{
 		Round:     game.CurrentRound,
 		Success:   !missionFailed,
@@ -373,22 +376,19 @@ func checkMissionVoteComplete(game *models.GameState) {
 		game.GoodScore++
 	}
 
-	// เช็ค win condition
-	if game.EvilScore >= 3 {
-		game.WinnerSide = "Evil"
-		game.Phase = models.End
-	} else if game.GoodScore >= 3 {
-		// Good ชนะ mission แต่ยังต้องผ่าน Assassination
-		game.Phase = models.Assassination
-	} else {
-		game.CurrentRound++
-		game.Phase = models.Proposing
-		game.NextLeader()
-		game.RequiredPlayers = game.GetRequiredPlayers()
-	}
-
 	game.MissionVotes = make(map[string]bool)
 	game.CurrentTeam = []string{}
 	game.Votes = make(map[string]bool)
 	game.VoteTrack = 0
+
+	// เช็ค win condition แล้วค่อยเปลี่ยน phase
+	if game.EvilScore >= 3 {
+		game.WinnerSide = "Evil"
+		game.Phase = models.End
+	} else if game.GoodScore >= 3 {
+		game.Phase = models.Assassination
+	} else {
+		// หยุดที่ MISSION_RESULT รอ next_round
+		game.Phase = models.MissionResult
+	}
 }
