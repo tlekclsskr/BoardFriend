@@ -11,19 +11,16 @@ export const useAvalon = (url: string) => {
     const currentName = useRef('');
 
     const connect = useCallback((room: string, name: string) => {
-        // เก็บไว้สำหรับ reconnect
         currentRoom.current = room;
         currentName.current = name;
 
-        // ยกเลิก reconnect timer เดิม
         if (reconnectTimeout.current) {
             clearTimeout(reconnectTimeout.current);
             reconnectTimeout.current = null;
         }
 
-        // ปิด connection เดิม
         if (ws.current) {
-            ws.current.onclose = null; // ป้องกัน reconnect loop
+            ws.current.onclose = null;
             ws.current.close();
         }
 
@@ -34,18 +31,22 @@ export const useAvalon = (url: string) => {
             setIsConnected(true);
             const joinMsg = JSON.stringify({ action: "join", room, name });
             ws.current?.send(joinMsg);
-            console.log("📤 Sent Join Message:", joinMsg);
         };
 
         ws.current.onmessage = (e) => {
             const msg = JSON.parse(e.data);
-            console.log("📩 Received from Server:", msg);
+            console.log("📩 Received:", msg);
 
             if (msg.action === "update_state") {
                 setGameState(msg.data);
             }
             if (msg.action === "game_started") {
-                setMyRole({ role: msg.your_role, alignment: msg.side });
+                setMyRole({
+                    role: msg.your_role,
+                    role_desc: msg.your_role_desc,
+                    alignment: msg.side,
+                    known_players: msg.known_players ?? [],
+                });
             }
         };
 
@@ -54,13 +55,10 @@ export const useAvalon = (url: string) => {
         };
 
         ws.current.onclose = () => {
-            console.log("🔌 WebSocket Disconnected — reconnecting in 3s...");
+            console.log("🔌 Disconnected — reconnecting in 3s...");
             setIsConnected(false);
-
-            // Auto-reconnect
             reconnectTimeout.current = setTimeout(() => {
                 if (currentRoom.current && currentName.current) {
-                    console.log("🔄 Attempting reconnect...");
                     connect(currentRoom.current, currentName.current);
                 }
             }, 3000);
@@ -70,8 +68,6 @@ export const useAvalon = (url: string) => {
     const start = (room: string) => {
         if (ws.current?.readyState === WebSocket.OPEN) {
             ws.current.send(JSON.stringify({ action: "start", room }));
-        } else {
-            console.error("Cannot start: WebSocket is not open");
         }
     };
 
