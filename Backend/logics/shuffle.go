@@ -6,26 +6,85 @@ import (
 	"time"
 )
 
-//
+// GetRolesByPlayerCount returns roles based on player count
+// Following official Avalon role distribution
 func GetRolesByPlayerCount(count int) []models.Role {
-	roles := []models.Role{
+	switch count {
+	case 5:
+		// 3 Good, 2 Evil
+		return []models.Role{
 			models.Merlin,
-			models.Percival,
+			models.LoyalServant,
 			models.LoyalServant,
 			models.Assassin,
 			models.Morgana,
+		}
+	case 6:
+		// 4 Good, 2 Evil
+		return []models.Role{
+			models.Merlin,
+			models.Percival,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.Assassin,
+			models.Morgana,
+		}
+	case 7:
+		// 4 Good, 3 Evil
+		return []models.Role{
+			models.Merlin,
+			models.Percival,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.Assassin,
+			models.Morgana,
+			models.Mordred,
+		}
+	case 8:
+		// 5 Good, 3 Evil
+		return []models.Role{
+			models.Merlin,
+			models.Percival,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.Assassin,
+			models.Morgana,
+			models.Mordred,
+		}
+	case 9:
+		// 6 Good, 3 Evil
+		return []models.Role{
+			models.Merlin,
+			models.Percival,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.Assassin,
+			models.Morgana,
+			models.Mordred,
+		}
+	case 10:
+		// 6 Good, 4 Evil
+		return []models.Role{
+			models.Merlin,
+			models.Percival,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.LoyalServant,
+			models.Assassin,
+			models.Morgana,
+			models.Mordred,
+			models.Oberon,
+		}
+	default:
+		return []models.Role{}
 	}
-
-	if count >= 6 { roles = append(roles, models.LoyalServant) }
-	if count >= 7 { roles = append(roles, models.Minion) }
-	if count >= 8 { roles = append(roles, models.LoyalServant) }
-	if count >= 9 { roles = append(roles, models.LoyalServant) }
-	if count >= 10 { roles = append(roles, models.Minion) }
-
-	return roles
 }
 
-// Assign Role
+// AssignRoles assigns roles to players (caller must hold game.Lock)
 func AssignRoles(game *models.GameState) {
 	playerIDs := game.PlayerOrder
 	numPlayers := len(playerIDs)
@@ -34,16 +93,13 @@ func AssignRoles(game *models.GameState) {
 		return
 	}
 
-	// 1. get the recent roles
 	roles := GetRolesByPlayerCount(numPlayers)
 
-	// 2. Shuffle Role
 	r := rand.New(rand.NewSource(time.Now().UnixNano()))
 	r.Shuffle(len(roles), func(i, j int) {
 		roles[i], roles[j] = roles[j], roles[i]
 	})
 
-	// 3. Provide the role to player sequencely.
 	for i, id := range playerIDs {
 		if player, ok := game.Players[id]; ok {
 			player.Role = roles[i]
